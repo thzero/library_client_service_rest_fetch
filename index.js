@@ -10,6 +10,7 @@ const separator = ': ';
 const acceptType = 'accept';
 const contentType = 'Content-Type';
 const contentTypeJson = 'application/json';
+const defaultTimeout = 30000;
 
 class FetchRestCommunicationService extends RestCommunicationService {
 	constructor() {
@@ -63,7 +64,12 @@ class FetchRestCommunicationService extends RestCommunicationService {
 			baseUrl += '/';
 
 		if (opts && opts.replacements)
-			baseUrl = baseUrl.replace(/\{([^\}]+)?}/g, ($1, $2) => { return opts.replacements[$2]; });
+			baseUrl = baseUrl.replace(/\{([^\}]+)?}/g, ($1, $2) => {
+				const value = opts.replacements[$2];
+				if (value === null || value === undefined)
+					throw new Error(`Missing replacement '${$2}' for backend '${key}'.`);
+				return encodeURIComponent(value);
+			});
 
 		const token = await this._addTokenHeader();
 		const headers = {};
@@ -87,28 +93,23 @@ class FetchRestCommunicationService extends RestCommunicationService {
 		if (opts && opts.headers)
 			Object.assign(headers, opts.headers);
 
-		let options = {
-			baseURL: baseUrl,
-			headers: headers,
-			validateStatus: function (status) {
-				return status >= 200 && status <= 503;
-			}
-		};
+		const timeout = config.timeout ? config.timeout : defaultTimeout;
+		const request = (method, url, body) => fetch(baseUrl + url, {
+			body,
+			headers,
+			method,
+			signal: AbortSignal.timeout(timeout)
+		});
 
 		const instance = {
 			delete: async (url, body) => {
-				options.method = 'DELETE';
-				options.body = JSON.stringify(body ?? {});
-				return await fetch(options.baseURL + url, options);
+				return await request('DELETE', url, JSON.stringify(body ?? {}));
 			},
-			get: async (url) => { 
-				options.method = 'GET';
-				return await fetch(options.baseURL + url, options);
+			get: async (url) => {
+				return await request('GET', url);
 			},
-			post: async (url, body) => { 
-				options.method = 'POST';
-				options.body = JSON.stringify(body);
-				return await fetch(options.baseURL + url, options);
+			post: async (url, body) => {
+				return await request('POST', url, JSON.stringify(body));
 			}
 		};
 
