@@ -3,6 +3,7 @@
 import LibraryClientConstants from '@thzero/library_client/constants';
 
 import LibraryCommonUtility from '@thzero/library_common/utility';
+import Response from '@thzero/library_common/response';
 
 import RestCommunicationService from '@thzero/library_client/service/restCommunication';
 
@@ -16,6 +17,7 @@ class FetchRestCommunicationService extends RestCommunicationService {
 	constructor() {
 		super();
 
+		this._refreshing = null;
 		this._serviceAuth = null;
 	}
 
@@ -26,35 +28,29 @@ class FetchRestCommunicationService extends RestCommunicationService {
 	}
 
 	async delete(correlationId, key, url, options) {
-		const executor = await this._create(correlationId, key, options);
-		return await this._validate(correlationId, await executor.delete(LibraryCommonUtility.formatUrl(url), {}));
+		return await this._request(correlationId, key, options, (executor) => executor.delete(LibraryCommonUtility.formatUrl(url), {}));
 	}
 
 	async deleteById(correlationId, key, url, id, options) {
 		options = options ? options : {};
 		options.ignoreContentType = true;		
-		const executor = await this._create(correlationId, key, options);
-		return await this._validate(correlationId, await executor.delete(LibraryCommonUtility.formatUrlParams(url, id), {}));
+		return await this._request(correlationId, key, options, (executor) => executor.delete(LibraryCommonUtility.formatUrlParams(url, id), {}));
 	}
 
 	async get(correlationId, key, url, options) {
-		const executor = await this._create(correlationId, key, options);
-		return await this._validate(correlationId, await executor.get(LibraryCommonUtility.formatUrl(url)));
+		return await this._request(correlationId, key, options, (executor) => executor.get(LibraryCommonUtility.formatUrl(url)));
 	}
 
 	async getById(correlationId, key, url, id, options) {
-		const executor = await this._create(correlationId, key, options);
-		return await this._validate(correlationId, await executor.get(LibraryCommonUtility.formatUrlParams(url, id)));
+		return await this._request(correlationId, key, options, (executor) => executor.get(LibraryCommonUtility.formatUrlParams(url, id)));
 	}
 
 	async post(correlationId, key, url, body, options) {
-		const executor = await this._create(correlationId, key, options);
-		return await this._validate(correlationId, await executor.post(LibraryCommonUtility.formatUrl(url), body));
+		return await this._request(correlationId, key, options, (executor) => executor.post(LibraryCommonUtility.formatUrl(url), body));
 	}
 
 	async postById(correlationId, key, url, id, body, options) {
-		const executor = await this._create(correlationId, key, options);
-		return await this._validate(correlationId, await executor.post(LibraryCommonUtility.formatUrlParams(url, id), body));
+		return await this._request(correlationId, key, options, (executor) => executor.post(LibraryCommonUtility.formatUrlParams(url, id), body));
 	}
 
 	async _create(correlationId, key, opts) {
@@ -94,14 +90,17 @@ class FetchRestCommunicationService extends RestCommunicationService {
 			Object.assign(headers, opts.headers);
 
 		const timeout = config.timeout ? config.timeout : defaultTimeout;
+		const redirect = headers[LibraryClientConstants.Headers.AuthKeys.API] ? 'error' : 'follow';
 		const request = (method, url, body) => fetch(baseUrl + url, {
 			body,
 			headers,
 			method,
+			redirect,
 			signal: AbortSignal.timeout(timeout)
 		});
 
 		const instance = {
+			token,
 			delete: async (url, body) => {
 				return await request('DELETE', url, JSON.stringify(body ?? {}));
 			},
@@ -116,13 +115,40 @@ class FetchRestCommunicationService extends RestCommunicationService {
 		return instance;
 	}
 
+	async _refreshShared(correlationId) {
+		if (!this._refreshing) {
+			this._refreshing = Promise.resolve()
+				.then(() => this._requestNewToken(correlationId, true))
+				.catch((err) => this._logger.exception('FetchRestCommunicationService', '_refreshShared', err, correlationId))
+				.finally(() => { this._refreshing = null; });
+		}
+		await this._refreshing;
+	}
+
+	async _request(correlationId, key, options, call) {
+		const executor = await this._create(correlationId, key, options);
+		let response = await call(executor);
+
+		if ((response.status === 401) && !options?.noRemoteLog) {
+			let token = await this._addTokenHeader();
+			if (token === executor.token) {
+				await this._refreshShared(correlationId);
+				token = await this._addTokenHeader();
+			}
+			if (token && (token !== executor.token) && !options?.ignoreToken)
+				response = await call(await this._create(correlationId, key, options));
+		}
+
+		return await this._validate(correlationId, response, options);
+	}
+
 	_requestNewToken(correlationId, force) {
 		// was refreshToken(null, true): the arguments shifted, so the auth service
 		// saw no correlationId, the user as true, and no forced refresh
 		return this._refreshToken(correlationId, force);
 	}
 
-	async _validate(correlationId, response) {
+	async _validate(correlationId, response, options) {
 		if (response.status === 200) {
 			// TODO: CRC
 			// if (response.data.results && response.data.results.data) {
@@ -135,19 +161,16 @@ class FetchRestCommunicationService extends RestCommunicationService {
 
 		// The server's message and code say why it refused. Provide error upstream.
 		const body = (typeof response.json === 'function') ? await response.json().catch(() => null) : null;
+		const message = body?.message ?? `Request failed (${response.status}).`;
 
-		if (response.status === 401) {
-			try {
-				await this._requestNewToken(correlationId, true);
-			}
-			catch (err) {
-				this._logger.exception('FetchRestCommunicationService', '_validate', err, correlationId);
-			}
-		}
+		// The remote logger's own requests: logging their failure would post to the
+		// logger again, and fail again, without end.
+		if (options?.noRemoteLog)
+			return Response.error('FetchRestCommunicationService', '_validate', message, null, null, null, correlationId);
 
 		// Only the message: a code would add an entry to the response's errors, which forms
 		// show (handleError), and apps never showed anything there for a refusal.
-		return this._error('FetchRestCommunicationService', '_validate', body?.message ?? `Request failed (${response.status}).`, null, null, null, correlationId);
+		return this._error('FetchRestCommunicationService', '_validate', message, null, null, null, correlationId);
 	}
 }
 
