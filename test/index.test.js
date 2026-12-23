@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import FetchRestCommunicationService from '../index';
+import FetchRestCommunicationService from '../index.js';
 
 describe('FetchRestCommunicationService._validate', () => {
 	let service;

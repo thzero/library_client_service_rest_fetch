@@ -2,7 +2,7 @@ import http from 'node:http';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import FetchRestCommunicationService from '../index';
+import FetchRestCommunicationService from '../index.js';
 
 const listen = (handler) => new Promise((resolve) => {
 	const server = http.createServer(handler);

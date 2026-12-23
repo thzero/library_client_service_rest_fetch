@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import FetchRestCommunicationService from '../index';
+import FetchRestCommunicationService from '../index.js';
 
 const create = async (opts) => {
 	const service = new FetchRestCommunicationService();

@@ -1,11 +1,11 @@
 // import crc32 from 'crc/crc32'
 
-import LibraryClientConstants from '@thzero/library_client/constants';
+import LibraryClientConstants from '@thzero/library_client/constants.js';
 
-import LibraryCommonUtility from '@thzero/library_common/utility';
-import Response from '@thzero/library_common/response';
+import LibraryCommonUtility from '@thzero/library_common/utility/index.js';
+import Response from '@thzero/library_common/response/index.js';
 
-import RestCommunicationService from '@thzero/library_client/service/restCommunication';
+import RestCommunicationService from '@thzero/library_client/service/restCommunication.js';
 
 const separator = ': ';
 const acceptType = 'accept';
